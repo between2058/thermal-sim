@@ -1,39 +1,45 @@
+import type { SimConfig, RegionSource, ResultMeta } from "@/store/thermal-store";
+
+export interface UploadedRegion {
+  id: string;
+  prim_count: number;
+  volume: number;
+  bbox: [number[], number[]] | null;
+}
+
+export interface UploadResponse {
+  job_id: string;
+  preview_url: string;
+  regions: UploadedRegion[];
+  region_source: RegionSource;
+}
+
 export async function uploadMesh(
-  file: File
-): Promise<{ job_id: string; preview_url: string }> {
+  file: File,
+  regionsJson?: File | null,
+): Promise<UploadResponse> {
   const formData = new FormData();
   formData.append("file", file);
+  if (regionsJson) formData.append("regions_json", regionsJson);
 
-  const res = await fetch("/api/upload", {
-    method: "POST",
-    body: formData,
-  });
-
+  const res = await fetch("/api/upload", { method: "POST", body: formData });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: res.statusText }));
     throw new Error(err.detail || "Upload failed");
   }
-
   return res.json();
 }
 
-export async function startSimulation(config: {
-  material: string;
-  power_watts: number;
-  h_convection: number;
-  t_ambient: number;
-}): Promise<{ job_id: string }> {
+export async function startSimulation(config: SimConfig): Promise<{ job_id: string }> {
   const res = await fetch("/api/simulate", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(config),
   });
-
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: res.statusText }));
     throw new Error(err.detail || "Simulation start failed");
   }
-
   return res.json();
 }
 
@@ -42,22 +48,15 @@ export interface StatusData {
   progress: number;
   message: string;
   error: string | null;
-  result_meta?: {
-    t_min: number;
-    t_max: number;
-    vertex_count: number;
-    face_count: number;
-    groups: Record<string, number>;
-  };
+  result_meta?: ResultMeta;
 }
 
 export function pollStatus(
   jobId: string,
   onUpdate: (data: StatusData) => void,
-  intervalMs: number = 2000
+  intervalMs: number = 2000,
 ): { stop: () => void } {
   let running = true;
-
   const poll = async () => {
     while (running) {
       try {
@@ -70,13 +69,10 @@ export function pollStatus(
             break;
           }
         }
-      } catch {
-        // ignore transient errors
-      }
+      } catch {}
       await new Promise((r) => setTimeout(r, intervalMs));
     }
   };
-
   poll();
   return { stop: () => { running = false; } };
 }
