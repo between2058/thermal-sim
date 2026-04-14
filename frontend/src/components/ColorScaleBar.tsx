@@ -26,7 +26,7 @@ export default function ColorScaleBar() {
       </select>
 
       <span className="text-xs text-text-secondary">
-        {resultMeta.t_min.toFixed(1)}
+        {resultMeta.global_t_min.toFixed(1)}
       </span>
 
       <div
@@ -38,7 +38,7 @@ export default function ColorScaleBar() {
       />
 
       <span className="text-xs text-text-secondary">
-        {resultMeta.t_max.toFixed(1)}
+        {resultMeta.global_t_max.toFixed(1)}
       </span>
     </div>
   );
