@@ -1,0 +1,24 @@
+/*--------------------------------*- C++ -*----------------------------------*/
+FoamFile
+{
+    version 2.0;
+    format ascii;
+    class dictionary;
+    location "constant/{{ region.id }}";
+    object fvOptions;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+heatSource
+{
+    type              scalarSemiImplicitSource;
+    active            yes;
+    selectionMode     all;
+    volumeMode        absolute;
+    injectionRateSuSp
+    {
+        h             ({{ region.power_watts }} 0);
+    }
+}
+
+// ************************************************************************* //

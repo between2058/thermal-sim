@@ -7,6 +7,7 @@ from pathlib import Path
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from .materials import MaterialProps
+from .patch_classifier import classify_patches, parse_boundary_file
 
 
 TEMPLATE_DIR = Path(__file__).parent / "templates" / "cht"
@@ -106,3 +107,41 @@ def generate_case_stage1(
            _env.get_template("fvSolution.global.j2").render())
 
     (case / "case.foam").touch()
+
+
+def generate_case_stage2(
+    case_dir: str,
+    regions: list[RegionSpec],
+    h_convection: float,
+    t_ambient: float,
+) -> None:
+    """After splitMeshRegions, populate per-region 0/, constant/, system/ files."""
+    case = Path(case_dir)
+    region_ids = [r.id for r in regions]
+
+    for r in regions:
+        boundary_file = case / "constant" / r.id / "polyMesh" / "boundary"
+        if not boundary_file.exists():
+            raise FileNotFoundError(f"Expected polyMesh/boundary at {boundary_file}")
+        patches = parse_boundary_file(str(boundary_file))
+        r.interface_patches, r.external_patches = classify_patches(
+            r.id, patches, region_ids
+        )
+
+        _write(case / "0" / r.id / "T",
+               _env.get_template("T.region.j2").render(
+                   region=r, h_convection=h_convection, t_ambient=t_ambient,
+               ))
+
+        _write(case / "constant" / r.id / "thermophysicalProperties",
+               _env.get_template("thermophysicalProperties.region.j2").render(region=r))
+
+        if r.is_heat_source:
+            _write(case / "constant" / r.id / "fvOptions",
+                   _env.get_template("fvOptions.region.j2").render(region=r))
+
+        _write(case / "system" / r.id / "fvSchemes",
+               _env.get_template("fvSchemes.region.j2").render(region=r))
+
+        _write(case / "system" / r.id / "fvSolution",
+               _env.get_template("fvSolution.region.j2").render(region=r))

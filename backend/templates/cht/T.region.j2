@@ -1,0 +1,40 @@
+/*--------------------------------*- C++ -*----------------------------------*/
+FoamFile
+{
+    version 2.0;
+    format ascii;
+    class volScalarField;
+    location "0/{{ region.id }}";
+    object T;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+dimensions [0 0 0 1 0 0 0];
+
+internalField uniform {{ t_ambient }};
+
+boundaryField
+{
+    {% for iface in region.interface_patches %}
+    {{ iface }}
+    {
+        type            compressible::turbulentTemperatureCoupledBaffleMixed;
+        Tnbr            T;
+        kappaMethod     solidThermo;
+        value           uniform {{ t_ambient }};
+    }
+    {% endfor %}
+    {% for ext in region.external_patches %}
+    {{ ext }}
+    {
+        type            externalWallHeatFluxTemperature;
+        mode            coefficient;
+        h               uniform {{ h_convection }};
+        Ta              uniform {{ t_ambient }};
+        kappaMethod     solidThermo;
+        value           uniform {{ t_ambient }};
+    }
+    {% endfor %}
+}
+
+// ************************************************************************* //

@@ -1,0 +1,44 @@
+/*--------------------------------*- C++ -*----------------------------------*/
+FoamFile
+{
+    version 2.0;
+    format ascii;
+    class dictionary;
+    location "constant/{{ region.id }}";
+    object thermophysicalProperties;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+thermoType
+{
+    type            heSolidThermo;
+    mixture         pureMixture;
+    transport       constIso;
+    thermo          hConst;
+    equationOfState rhoConst;
+    specie          specie;
+    energy          sensibleEnthalpy;
+}
+
+mixture
+{
+    specie
+    {
+        molWeight       27;
+    }
+    transport
+    {
+        kappa {{ region.material.k }};
+    }
+    thermodynamics
+    {
+        Cp {{ region.material.Cp }};
+        Hf              0;
+    }
+    equationOfState
+    {
+        rho {{ region.material.rho }};
+    }
+}
+
+// ************************************************************************* //
