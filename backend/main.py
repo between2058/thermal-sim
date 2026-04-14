@@ -13,7 +13,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
-from .case_generator import SimConfig
 from .materials import MATERIALS
 from .mesh_convert import load_mesh_scene
 from .pipeline import (
@@ -36,11 +35,17 @@ app.add_middleware(
 )
 
 
+class RegionConfigIn(BaseModel):
+    id: str
+    material: str
+    is_heat_source: bool
+    power_watts: float
+
+
 class SimulateRequest(BaseModel):
-    material: str = "aluminum"
-    power_watts: float = 140.0
-    h_convection: float = 10.0
-    t_ambient: float = 25.0
+    regions: list[RegionConfigIn]
+    h_convection: float
+    t_ambient: float
 
 
 def _summarize_region(region, scene_geom_by_name) -> dict:
@@ -124,23 +129,32 @@ async def get_preview(job_id: str):
 async def start_simulation(
     request: SimulateRequest, background_tasks: BackgroundTasks
 ):
-    """Start the simulation pipeline with given config."""
     job = get_current_job()
     if not job:
         raise HTTPException(400, "No mesh uploaded. Upload a mesh first.")
-
-    if job.status in (JobStatus.MESHING, JobStatus.SETTING_UP, JobStatus.SOLVING, JobStatus.POST_PROCESSING):
+    if job.status in (JobStatus.MESHING, JobStatus.SETTING_UP,
+                      JobStatus.SOLVING, JobStatus.POST_PROCESSING):
         raise HTTPException(409, "Simulation already running")
 
-    config = SimConfig(
-        material=request.material,
-        power_watts=request.power_watts,
-        h_convection=request.h_convection,
-        t_ambient=request.t_ambient,
+    heat_sources = [r for r in request.regions if r.is_heat_source]
+    if len(heat_sources) != 1:
+        raise HTTPException(
+            400,
+            f"Exactly one heat-source region required (got {len(heat_sources)})",
+        )
+    if heat_sources[0].power_watts <= 0:
+        raise HTTPException(400, "Heat-source power_watts must be > 0")
+    if request.h_convection <= 0:
+        raise HTTPException(400, "h_convection must be > 0")
+
+    background_tasks.add_task(
+        run_simulation,
+        {
+            "regions": [r.model_dump() for r in request.regions],
+            "h_convection": request.h_convection,
+            "t_ambient": request.t_ambient,
+        },
     )
-
-    background_tasks.add_task(run_simulation, config)
-
     return {"job_id": job.id, "message": "Simulation started"}
 
 

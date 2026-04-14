@@ -11,7 +11,10 @@ from enum import Enum
 from pathlib import Path
 from typing import Optional
 
-from .case_generator import SimConfig, generate_case
+from .case_generator import (
+    Bounds, MaterialProps, RegionSpec, generate_case_stage1, generate_case_stage2,
+)
+from .materials import get_material
 from .mesh_convert import (
     export_preview_glb,
     export_stl,
@@ -22,7 +25,6 @@ from .mesh_convert import (
     repair_mesh,
     split_face_groups,
 )
-from .postprocess import build_result_glb, read_openfoam_vtk, render_screenshot
 from .region_discovery import DiscoveredRegion, RegionDiscoveryResult, discover_regions
 
 logger = logging.getLogger(__name__)
@@ -133,121 +135,137 @@ def _export_preview_from_scene(scene, path: str) -> None:
     scene.export(path, file_type="glb")
 
 
-async def run_simulation(config: SimConfig) -> None:
-    """Run the full simulation pipeline on the current job."""
+def _mesh_pipeline_commands(case_dir: str) -> list[list[str]]:
+    """Commands to run in order for multi-region meshing."""
+    return [
+        ["blockMesh", "-case", case_dir],
+        ["surfaceFeatureExtract", "-case", case_dir],
+        ["snappyHexMesh", "-overwrite", "-case", case_dir],
+        ["splitMeshRegions", "-cellZonesOnly", "-overwrite", "-case", case_dir],
+    ]
+
+
+def _compute_bounds(job: "Job") -> Bounds:
+    import trimesh
+    m = trimesh.load(job.stl_path, force="mesh")
+    bb = m.bounds
+    padding = (bb[1] - bb[0]) * 0.1
+    return Bounds(
+        x_min=float(bb[0][0] - padding[0]), x_max=float(bb[1][0] + padding[0]),
+        y_min=float(bb[0][1] - padding[1]), y_max=float(bb[1][1] + padding[1]),
+        z_min=float(bb[0][2] - padding[2]), z_max=float(bb[1][2] + padding[2]),
+    )
+
+
+def _pick_location_in_mesh(bounds: Bounds) -> tuple[float, float, float]:
+    """Pick a point inside the bbox but outside any STL (corner quarter-padding)."""
+    pad_x = (bounds.x_max - bounds.x_min) * 0.025
+    pad_y = (bounds.y_max - bounds.y_min) * 0.025
+    pad_z = (bounds.z_max - bounds.z_min) * 0.025
+    return (
+        bounds.x_min + pad_x,
+        bounds.y_min + pad_y,
+        bounds.z_min + pad_z,
+    )
+
+
+def _update_solver_progress(job: "Job", frac: float) -> None:
+    """Solver progress maps 0..1 → 0.5..0.9."""
+    job.progress = 0.5 + frac * 0.4
+
+
+async def _run_meshing_and_split(
+    job: "Job",
+    config_regions: list[dict],
+    h_convection: float,
+    t_ambient: float,
+) -> None:
+    """Stage 1 case gen + blockMesh/surfaceFeatureExtract/snappy/split + stage 2 case gen."""
+    case_dir = str(job.job_dir / "case")
+    job.case_dir = case_dir
+
+    bounds = _compute_bounds(job)
+    loc = _pick_location_in_mesh(bounds)
+
+    region_specs: list[RegionSpec] = [
+        RegionSpec(
+            id=rc["id"],
+            stl_path=job.region_stls[rc["id"]],
+            material=get_material(rc["material"]),
+            is_heat_source=rc["is_heat_source"],
+            power_watts=float(rc["power_watts"]),
+        )
+        for rc in config_regions
+    ]
+
+    generate_case_stage1(case_dir, region_specs, bounds, loc)
+
+    job.progress = 0.1
+    cmds = _mesh_pipeline_commands(case_dir)
+    for i, cmd in enumerate(cmds):
+        job.message = f"Running {cmd[0]}..."
+        await _run_openfoam_command(cmd)
+        job.progress = 0.1 + (i + 1) * (0.35 / len(cmds))  # 0.1 → 0.45
+
+    job.progress = 0.45
+    job.message = "Populating per-region case files..."
+    generate_case_stage2(case_dir, region_specs, h_convection, t_ambient)
+    job.progress = 0.5
+
+    job._region_specs = region_specs  # stash for postprocess
+
+
+async def _run_cht_solver(job: "Job") -> None:
+    case_dir = job.case_dir
+    await _run_openfoam_command(
+        ["chtMultiRegionSimpleFoam", "-case", case_dir],
+        progress_callback=lambda p: _update_solver_progress(job, p),
+    )
+
+
+async def _run_postprocess(job: "Job") -> None:
+    """Placeholder — full impl lands in Task 16 when multi-region postprocess is wired."""
+    raise NotImplementedError("Multi-region postprocess is implemented in Task 16.")
+
+
+async def run_simulation(sim_config: dict) -> None:
+    """Execute full CHT pipeline. sim_config is the validated API body as a plain dict:
+        {"regions": [RegionConfigIn.model_dump()...], "h_convection": float, "t_ambient": float}
+    """
     global current_job
     job = current_job
-
     if not job or not job.stl_path:
         raise ValueError("No mesh uploaded")
 
     try:
         job.status = JobStatus.MESHING
-        job.progress = 0.1
-        job.message = "Generating volume mesh..."
-        await _run_volume_meshing(job)
-
-        job.status = JobStatus.SETTING_UP
-        job.progress = 0.3
-        job.message = "Setting up OpenFOAM case..."
-        await _run_case_setup(job, config)
+        job.progress = 0.05
+        job.message = "Preparing case..."
+        await _run_meshing_and_split(
+            job,
+            sim_config["regions"],
+            sim_config["h_convection"],
+            sim_config["t_ambient"],
+        )
 
         job.status = JobStatus.SOLVING
-        job.progress = 0.4
-        job.message = "Running laplacianFoam solver..."
-        await _run_solver(job)
+        job.progress = 0.5
+        job.message = "Running chtMultiRegionSimpleFoam..."
+        await _run_cht_solver(job)
 
         job.status = JobStatus.POST_PROCESSING
-        job.progress = 0.8
-        job.message = "Generating heatmap..."
+        job.progress = 0.9
+        job.message = "Generating result glTF..."
         await _run_postprocess(job)
 
         job.status = JobStatus.DONE
         job.progress = 1.0
         job.message = "Simulation complete"
-
     except Exception as e:
         logger.exception("Pipeline error")
         job.status = JobStatus.ERROR
         job.error = str(e)
         job.message = f"Error: {e}"
-
-
-async def _run_volume_meshing(job: Job) -> None:
-    """Generate OpenFOAM case, run blockMesh + snappyHexMesh."""
-    import trimesh
-
-    mesh = trimesh.load(job.stl_path, force="mesh")
-    bounds = get_mesh_bounds(mesh)
-    face_groups = split_face_groups(mesh)
-
-    case_dir = str(job.job_dir / "case")
-    job.case_dir = case_dir
-
-    # Store bounds/groups for later use (case setup needs them)
-    job._mesh_bounds = bounds
-    job._face_groups = face_groups
-
-
-async def _run_case_setup(job: Job, config: SimConfig) -> None:
-    """Generate OpenFOAM case files, then run meshing tools."""
-    case_dir = job.case_dir
-    generate_case(
-        case_dir, job.stl_path, job._mesh_bounds, job._face_groups, config
-    )
-
-    case_path = Path(case_dir)
-    (case_path / "case.foam").touch()
-
-    job.message = "Running blockMesh..."
-    await _run_openfoam_command(["blockMesh", "-case", case_dir])
-
-    job.progress = 0.35
-    job.message = "Running snappyHexMesh..."
-
-    await _run_openfoam_command(
-        ["snappyHexMesh", "-overwrite", "-case", case_dir]
-    )
-
-
-async def _run_solver(job: Job) -> None:
-    """Run laplacianFoam."""
-    case_dir = job.case_dir
-    await _run_openfoam_command(
-        ["laplacianFoam", "-case", case_dir],
-        progress_callback=lambda p: _update_solver_progress(job, p),
-    )
-
-
-async def _run_postprocess(job: Job) -> None:
-    """Read results, generate glTF and PNG."""
-    case_dir = job.case_dir
-    result = read_openfoam_vtk(case_dir)
-
-    result_glb_path = str(job.job_dir / "result.glb")
-    meta = build_result_glb(
-        result["vertices"],
-        result["faces"],
-        result["temperature"],
-        result_glb_path,
-    )
-    job.result_glb_path = result_glb_path
-    job.result_meta = meta
-
-    screenshot_path = str(OUTPUT_DIR / f"{job.id}_heatmap.png")
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    render_screenshot(
-        result["vertices"],
-        result["faces"],
-        result["temperature"],
-        screenshot_path,
-    )
-    job.screenshot_path = screenshot_path
-
-
-def _update_solver_progress(job: Job, progress_frac: float) -> None:
-    """Update job progress during solving (maps 0-1 to 0.4-0.8)."""
-    job.progress = 0.4 + progress_frac * 0.4
 
 
 async def _run_openfoam_command(
