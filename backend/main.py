@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import json as _json
 import logging
 import os
 import tempfile
@@ -14,6 +15,7 @@ from pydantic import BaseModel
 
 from .case_generator import SimConfig
 from .materials import MATERIALS
+from .mesh_convert import load_mesh_scene
 from .pipeline import (
     JobStatus,
     create_upload_job,
@@ -41,9 +43,32 @@ class SimulateRequest(BaseModel):
     t_ambient: float = 25.0
 
 
+def _summarize_region(region, scene_geom_by_name) -> dict:
+    """Compute prim_count, volume, bbox for UI display."""
+    import trimesh
+    meshes = [
+        scene_geom_by_name[p.split("/")[-1]]
+        for p in region.prim_paths
+        if p.split("/")[-1] in scene_geom_by_name
+    ]
+    if not meshes:
+        return {"id": region.id, "prim_count": 0, "volume": 0.0, "bbox": None}
+    merged = trimesh.util.concatenate(meshes)
+    bb = merged.bounds.tolist()
+    return {
+        "id": region.id,
+        "prim_count": len(region.prim_paths),
+        "volume": float(merged.volume) if merged.volume > 0 else 0.0,
+        "bbox": [bb[0], bb[1]],
+    }
+
+
 @app.post("/api/upload")
-async def upload_mesh(file: UploadFile = File(...)):
-    """Upload a mesh file (USD/GLB/STL), convert to STL, return preview info."""
+async def upload_mesh(
+    file: UploadFile = File(...),
+    regions_json: UploadFile | None = File(None),
+):
+    """Upload a mesh (optionally with JSON region mapping); return regions[]."""
     if not file.filename:
         raise HTTPException(400, "No filename provided")
 
@@ -52,16 +77,25 @@ async def upload_mesh(file: UploadFile = File(...)):
         raise HTTPException(400, f"Unsupported format: {ext}")
 
     with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
-        content = await file.read()
-        tmp.write(content)
+        tmp.write(await file.read())
         tmp_path = tmp.name
 
+    json_mapping = None
+    if regions_json is not None:
+        json_mapping = _json.loads((await regions_json.read()).decode("utf-8"))
+
     try:
-        job = create_upload_job(tmp_path, file.filename)
+        job = create_upload_job(tmp_path, file.filename, json_mapping=json_mapping)
+        scene = load_mesh_scene(str(job.job_dir / file.filename))
         return {
             "job_id": job.id,
             "message": job.message,
             "preview_url": f"/api/preview/{job.id}",
+            "regions": [
+                _summarize_region(r, scene.geometry)
+                for r in job.region_discovery.regions
+            ],
+            "region_source": job.region_discovery.region_source,
         }
     except Exception as e:
         logger.exception("Upload failed")

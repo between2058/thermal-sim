@@ -15,12 +15,15 @@ from .case_generator import SimConfig, generate_case
 from .mesh_convert import (
     export_preview_glb,
     export_stl,
+    export_region_stls,
     get_mesh_bounds,
     load_mesh,
+    load_mesh_scene,
     repair_mesh,
     split_face_groups,
 )
 from .postprocess import build_result_glb, read_openfoam_vtk, render_screenshot
+from .region_discovery import DiscoveredRegion, RegionDiscoveryResult, discover_regions
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +54,8 @@ class Job:
     screenshot_path: Optional[str] = None
     result_meta: Optional[dict] = None
     case_dir: Optional[str] = None
+    region_stls: Optional[dict[str, str]] = None  # {region_id: stl_path}
+    region_discovery: Optional[RegionDiscoveryResult] = None
 
     @property
     def job_dir(self) -> Path:
@@ -65,8 +70,12 @@ def get_current_job() -> Optional[Job]:
     return current_job
 
 
-def create_upload_job(file_path: str, original_filename: str) -> Job:
-    """Create a new job from an uploaded file, convert to STL, return preview."""
+def create_upload_job(
+    file_path: str,
+    original_filename: str,
+    json_mapping: Optional[dict] = None,
+) -> Job:
+    """Create job, discover regions, export per-region STLs."""
     global current_job
 
     if current_job and current_job.job_dir.exists():
@@ -78,22 +87,50 @@ def create_upload_job(file_path: str, original_filename: str) -> Job:
     input_path = job.job_dir / original_filename
     shutil.copy2(file_path, input_path)
 
-    mesh = load_mesh(str(input_path))
-    mesh = repair_mesh(mesh)
+    # Load mesh scene preserving grouping
+    scene = load_mesh_scene(str(input_path))
 
-    stl_path = str(job.job_dir / "model.stl")
-    export_stl(mesh, stl_path)
-    job.stl_path = stl_path
+    # Discover regions (USD → JSON → single fallback)
+    suffix = Path(original_filename).suffix.lower()
+    if suffix in {".usd", ".usda", ".usdc"}:
+        discovery = discover_regions(str(input_path), json_mapping)
+    else:
+        # Non-USD: always fallback_single with one region = all geometry
+        all_prims = list(scene.geometry.keys())
+        discovery = RegionDiscoveryResult(
+            regions=[DiscoveredRegion(id="all_regions", prim_paths=all_prims)],
+            region_source="fallback_single",
+        )
+    job.region_discovery = discovery
 
+    # Export one STL per region
+    region_dir = str(job.job_dir / "regions")
+    job.region_stls = export_region_stls(scene, discovery.regions, region_dir)
+
+    # Keep a combined STL for preview (downstream steps still use this)
+    combined = str(job.job_dir / "model.stl")
+    _write_combined_stl(scene, combined)
+    job.stl_path = combined
+
+    # Preview GLB
     preview_path = str(job.job_dir / "preview.glb")
-    export_preview_glb(mesh, preview_path)
+    _export_preview_from_scene(scene, preview_path)
     job.preview_glb_path = preview_path
 
     job.status = JobStatus.UPLOADING
-    job.message = "Mesh uploaded and converted"
+    job.message = "Mesh uploaded, regions detected"
     current_job = job
-
     return job
+
+
+def _write_combined_stl(scene, path: str) -> None:
+    import trimesh
+    combined = trimesh.util.concatenate(list(scene.geometry.values()))
+    combined.export(path, file_type="stl")
+
+
+def _export_preview_from_scene(scene, path: str) -> None:
+    scene.export(path, file_type="glb")
 
 
 async def run_simulation(config: SimConfig) -> None:
