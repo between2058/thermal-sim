@@ -341,3 +341,118 @@ def _write_glb(
         f.write(struct.pack("<I", len(buffer_data)))
         f.write(struct.pack("<I", 0x004E4942))
         f.write(buffer_data)
+
+
+# ---------------------------------------------------------------------------
+# Multi-region support (Task 14)
+# ---------------------------------------------------------------------------
+from dataclasses import dataclass
+from typing import Any
+
+
+@dataclass
+class RegionSurface:
+    id: str
+    vertices: np.ndarray   # (N, 3)
+    faces: np.ndarray      # (M, 3)
+    temperature: np.ndarray  # (N,)
+
+
+def filter_external_faces_by_patch(
+    vertices: np.ndarray,
+    faces: np.ndarray,
+    patch_per_face: np.ndarray,
+    region_id: str,
+    all_region_ids: list,
+) -> tuple:
+    """Keep faces whose patch is external (not <region_id>_to_<other_known_region>)."""
+    keep_mask = np.ones(len(faces), dtype=bool)
+    for i, patch in enumerate(patch_per_face):
+        if str(patch).startswith(f"{region_id}_to_"):
+            other = str(patch)[len(region_id) + 4:]
+            if other in all_region_ids:
+                keep_mask[i] = False
+    return vertices, faces[keep_mask]
+
+
+def merge_region_surfaces(surfaces: list) -> dict:
+    """Concatenate region surfaces, track per-region face index ranges."""
+    all_verts = []
+    all_faces = []
+    all_temps = []
+    region_ranges: dict = {}
+    per_region: dict = {}
+    face_offset = 0
+    vert_offset = 0
+
+    for s in surfaces:
+        n_faces = len(s.faces)
+        region_ranges[s.id] = (face_offset, face_offset + n_faces)
+        per_region[s.id] = {
+            "t_min": float(s.temperature.min()),
+            "t_max": float(s.temperature.max()),
+            "vertex_count": int(len(s.vertices)),
+            "face_count": int(n_faces),
+        }
+        all_verts.append(s.vertices)
+        all_faces.append(s.faces + vert_offset)
+        all_temps.append(s.temperature)
+        face_offset += n_faces
+        vert_offset += len(s.vertices)
+
+    merged_verts = np.vstack(all_verts).astype(np.float32)
+    merged_faces = np.vstack(all_faces).astype(np.uint32)
+    merged_temps = np.concatenate(all_temps).astype(np.float32)
+    return {
+        "vertices": merged_verts,
+        "faces": merged_faces,
+        "temperature": merged_temps,
+        "region_ranges": region_ranges,
+        "per_region": per_region,
+        "global_t_min": float(merged_temps.min()),
+        "global_t_max": float(merged_temps.max()),
+    }
+
+
+def read_cht_multi_region(case_dir: str, region_ids: list) -> list:
+    """Read each region's volume mesh, extract external boundary, return surfaces.
+
+    Uses pyvista; runs only in environments where pyvista+vtk are installed
+    (typically the Docker container that has OpenFOAM + vtk).
+    """
+    import pyvista as pv
+
+    reader = pv.OpenFOAMReader(f"{case_dir}/case.foam")
+    reader.set_active_time_value(reader.time_values[-1])
+    multi = reader.read()
+
+    surfaces: list = []
+    for rid in region_ids:
+        if rid not in multi.keys():
+            continue
+        region_vol = multi[rid]
+        surf = region_vol.extract_surface()
+        if "T" in surf.cell_data and "T" not in surf.point_data:
+            surf = surf.cell_data_to_point_data()
+        pv_faces = surf.faces.reshape(-1, 4)[:, 1:4]
+        patch_names = _patch_per_face(surf, rid, case_dir)
+        verts, faces = filter_external_faces_by_patch(
+            np.array(surf.points), pv_faces, patch_names, rid, region_ids,
+        )
+        t = np.array(surf.point_data["T"])
+        surfaces.append(RegionSurface(id=rid, vertices=verts, faces=faces, temperature=t))
+    return surfaces
+
+
+def _patch_per_face(surf, region_id: str, case_dir: str) -> np.ndarray:
+    """Approximate patch name per face via `CellEntityIds` or boundary file."""
+    if "CellEntityIds" in surf.cell_data:
+        ids = np.array(surf.cell_data["CellEntityIds"])
+        from .patch_classifier import parse_boundary_file
+        bpath = f"{case_dir}/constant/{region_id}/polyMesh/boundary"
+        patches = parse_boundary_file(bpath)
+        return np.array([
+            patches[int(i) - 1] if 0 < int(i) <= len(patches) else ""
+            for i in ids
+        ])
+    return np.array([""] * surf.n_cells)
