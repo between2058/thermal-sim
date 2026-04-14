@@ -456,3 +456,85 @@ def _patch_per_face(surf, region_id: str, case_dir: str) -> np.ndarray:
             for i in ids
         ])
     return np.array([""] * surf.n_cells)
+
+
+# ---------------------------------------------------------------------------
+# Multi-primitive glTF writer (Task 15)
+# ---------------------------------------------------------------------------
+
+def write_multi_region_glb(
+    regions: list[RegionSurface],
+    global_t_min: float,
+    global_t_max: float,
+    output_path: str,
+) -> None:
+    """Write a single glb with one primitive per region, extras.region = id."""
+    from pygltflib import (
+        GLTF2, Mesh, Primitive, Accessor, BufferView, Buffer, Scene, Node, Attributes,
+        FLOAT, UNSIGNED_INT, SCALAR, VEC3, VEC4, ELEMENT_ARRAY_BUFFER,
+        ARRAY_BUFFER, TRIANGLES,
+    )
+
+    t_range = (global_t_max - global_t_min) or 1.0
+
+    buf = bytearray()
+    buffer_views = []
+    accessors = []
+    primitives = []
+
+    def _append_bv(data: bytes, target: int) -> int:
+        offset = len(buf)
+        buf.extend(data)
+        pad = (4 - len(buf) % 4) % 4
+        buf.extend(b"\x00" * pad)
+        bv = BufferView(buffer=0, byteOffset=offset, byteLength=len(data), target=target)
+        buffer_views.append(bv)
+        return len(buffer_views) - 1
+
+    for region in regions:
+        t_norm = (region.temperature - global_t_min) / t_range
+        r = np.clip(1.5 - np.abs(4 * t_norm - 3), 0, 1)
+        g = np.clip(1.5 - np.abs(4 * t_norm - 2), 0, 1)
+        b = np.clip(1.5 - np.abs(4 * t_norm - 1), 0, 1)
+        rgba = np.column_stack([r, g, b, np.ones_like(r)]).astype(np.float32)
+
+        verts = region.vertices.astype(np.float32)
+        indices = region.faces.astype(np.uint32).ravel()
+
+        bv_idx = _append_bv(indices.tobytes(), ELEMENT_ARRAY_BUFFER)
+        bv_pos = _append_bv(verts.tobytes(), ARRAY_BUFFER)
+        bv_col = _append_bv(rgba.tobytes(), ARRAY_BUFFER)
+
+        acc_idx = len(accessors)
+        accessors.append(Accessor(
+            bufferView=bv_idx, componentType=UNSIGNED_INT, count=len(indices),
+            type=SCALAR, max=[int(indices.max())], min=[int(indices.min())],
+        ))
+        acc_pos = len(accessors)
+        accessors.append(Accessor(
+            bufferView=bv_pos, componentType=FLOAT, count=len(verts), type=VEC3,
+            max=verts.max(axis=0).tolist(), min=verts.min(axis=0).tolist(),
+        ))
+        acc_col = len(accessors)
+        accessors.append(Accessor(
+            bufferView=bv_col, componentType=FLOAT, count=len(rgba), type=VEC4,
+        ))
+
+        prim = Primitive(
+            attributes=Attributes(POSITION=acc_pos, COLOR_0=acc_col),
+            indices=acc_idx, mode=TRIANGLES,
+            extras={"region": region.id},
+        )
+        primitives.append(prim)
+
+    gltf = GLTF2(
+        scene=0,
+        scenes=[Scene(nodes=[0])],
+        nodes=[Node(mesh=0)],
+        meshes=[Mesh(primitives=primitives)],
+        accessors=accessors,
+        bufferViews=buffer_views,
+        buffers=[Buffer(byteLength=len(buf))],
+    )
+    gltf.set_binary_blob(bytes(buf))
+    gltf.save(output_path)
