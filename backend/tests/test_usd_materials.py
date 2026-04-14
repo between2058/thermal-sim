@@ -2,6 +2,8 @@ from pathlib import Path
 
 import pytest
 
+pytest.importorskip("pxr")
+
 from backend.usd_materials import read_usd_material_bindings
 
 FIXTURES = Path(__file__).parent / "fixtures"
