@@ -1,3 +1,5 @@
+import pytest
+
 from backend.materials import MATERIALS, MaterialProps, get_material
 
 
@@ -17,10 +19,9 @@ def test_material_props_have_physical_fields():
 
 def test_get_material_lookup():
     m = get_material("silicon")
-    assert m.k == 148
+    assert m.k == 148.0
 
 
 def test_get_material_unknown_raises():
-    import pytest
     with pytest.raises(KeyError):
         get_material("unobtanium")
