@@ -25,6 +25,10 @@ from .mesh_convert import (
     repair_mesh,
     split_face_groups,
 )
+from .postprocess import (
+    read_cht_multi_region, merge_region_surfaces, write_multi_region_glb,
+    render_screenshot,
+)
 from .region_discovery import DiscoveredRegion, RegionDiscoveryResult, discover_regions
 
 logger = logging.getLogger(__name__)
@@ -224,8 +228,36 @@ async def _run_cht_solver(job: "Job") -> None:
 
 
 async def _run_postprocess(job: "Job") -> None:
-    """Placeholder — full impl lands in Task 16 when multi-region postprocess is wired."""
-    raise NotImplementedError("Multi-region postprocess is implemented in Task 16.")
+    case_dir = job.case_dir
+    region_ids = [r.id for r in job._region_specs]
+
+    surfaces = read_cht_multi_region(case_dir, region_ids)
+    merged = merge_region_surfaces(surfaces)
+
+    result_path = str(job.job_dir / "result.glb")
+    write_multi_region_glb(
+        surfaces,
+        global_t_min=merged["global_t_min"],
+        global_t_max=merged["global_t_max"],
+        output_path=result_path,
+    )
+    job.result_glb_path = result_path
+
+    screenshot_path = str(OUTPUT_DIR / f"{job.id}_heatmap.png")
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    render_screenshot(
+        merged["vertices"], merged["faces"], merged["temperature"],
+        screenshot_path,
+    )
+    job.screenshot_path = screenshot_path
+
+    job.result_meta = {
+        "global_t_min": merged["global_t_min"],
+        "global_t_max": merged["global_t_max"],
+        "per_region": merged["per_region"],
+        "total_vertex_count": int(len(merged["vertices"])),
+        "total_face_count": int(len(merged["faces"])),
+    }
 
 
 async def run_simulation(sim_config: dict) -> None:
