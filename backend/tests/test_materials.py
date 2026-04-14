@@ -1,5 +1,7 @@
 import pytest
+from fastapi.testclient import TestClient
 
+from backend.main import app
 from backend.materials import MATERIALS, MaterialProps, get_material
 
 
@@ -25,3 +27,14 @@ def test_get_material_lookup():
 def test_get_material_unknown_raises():
     with pytest.raises(KeyError):
         get_material("unobtanium")
+
+
+def test_get_materials_endpoint_returns_all_materials():
+    client = TestClient(app)
+    r = client.get("/api/materials")
+    assert r.status_code == 200
+    data = r.json()
+    assert "aluminum" in data
+    assert data["aluminum"]["k"] == 237.0
+    assert data["aluminum"]["label"] == "Aluminum"
+    assert "silicon" in data and data["silicon"]["k"] == 148.0

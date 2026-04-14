@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
 from .case_generator import SimConfig
+from .materials import MATERIALS
 from .pipeline import (
     JobStatus,
     create_upload_job,
@@ -198,6 +199,15 @@ async def get_screenshot(job_id: str):
         media_type="image/png",
         filename="thermal_heatmap.png",
     )
+
+
+@app.get("/api/materials")
+async def get_materials():
+    """Return available materials with thermal properties."""
+    return {
+        key: {"k": m.k, "rho": m.rho, "Cp": m.Cp, "label": m.label}
+        for key, m in MATERIALS.items()
+    }
 
 
 @app.get("/api/health")
