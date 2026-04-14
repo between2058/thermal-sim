@@ -1,0 +1,26 @@
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    object      T;
+}
+
+dimensions      [0 0 0 1 0 0 0];
+
+internalField   uniform {{ Tambient }};
+
+boundaryField
+{
+    spark
+    {
+        type            fixedGradient;
+        gradient        uniform {{ heatFluxGradient }};
+    }
+
+    ".*"
+    {
+        type            fixedValue;
+        value           uniform {{ Tambient }};
+    }
+}

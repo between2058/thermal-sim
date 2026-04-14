@@ -1,0 +1,42 @@
+# Build outputs
+frontend/.next/
+frontend/node_modules/
+frontend/out/
+frontend/build/
+
+# Runtime / generated
+work/
+output/
+*.log
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.venv/
+venv/
+
+# IDE / OS
+.DS_Store
+.vscode/
+.idea/
+
+# Large binary inputs (kept outside repo — see sample/README.md)
+input/*.usd
+input/*.usda
+input/*.usdc
+input/*.glb
+input/*.gltf
+input/*.stl
+sample/*.usd
+sample/*.usda
+sample/*.usdc
+sample/*.glb
+sample/*.gltf
+sample/*.stl
+!sample/README.md
+
+# OpenFOAM case artifacts (if any leak in)
+case.foam
+processor*/
