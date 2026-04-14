@@ -1,45 +1,64 @@
 "use client";
 
-import { useThermalStore } from "@/store/thermal-store";
+import { useThermalStore, type JobStatus } from "@/store/thermal-store";
+
+const STEPS: { key: JobStatus; label: string }[] = [
+  { key: "uploading",       label: "Upload" },
+  { key: "meshing",         label: "Meshing" },
+  { key: "setting_up",      label: "Case setup" },
+  { key: "solving",         label: "Solve" },
+  { key: "post_processing", label: "Postprocess" },
+  { key: "done",            label: "Done" },
+];
+
+function statusIndex(status: JobStatus): number {
+  const i = STEPS.findIndex((s) => s.key === status);
+  return i < 0 ? -1 : i;
+}
 
 export default function StepsPanel() {
-  const currentStep = useThermalStore((s) => s.currentStep);
-  const totalSteps = useThermalStore((s) => s.totalSteps);
-  const resultMeta = useThermalStore((s) => s.resultMeta);
+  const status = useThermalStore((s) => s.status);
+  const progress = useThermalStore((s) => s.progress);
+  const message = useThermalStore((s) => s.message);
 
-  if (!resultMeta) return null;
+  const activeIdx = statusIndex(status);
 
   return (
-    <details open className="group">
-      <summary className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-text-secondary uppercase tracking-wider select-none">
-        <span className="transition-transform group-open:rotate-90">▶</span>
-        STEPS
-      </summary>
-      <div className="mt-2 flex items-center gap-2">
-        <button
-          disabled
-          className="px-2 py-0.5 text-xs text-text-muted bg-bg-secondary rounded"
-        >
-          ←
-        </button>
-        <button
-          disabled
-          className="px-2 py-0.5 text-xs text-text-muted bg-bg-secondary rounded"
-        >
-          →
-        </button>
-        <input
-          type="range"
-          min={1}
-          max={totalSteps}
-          value={currentStep}
-          disabled
-          className="flex-1 accent-accent-purple"
-        />
-        <span className="text-xs text-text-secondary w-8 text-right">
-          {currentStep}
-        </span>
-      </div>
-    </details>
+    <div className="space-y-1 px-1">
+      {STEPS.map((step, idx) => {
+        const state =
+          status === "error"       ? (idx === activeIdx ? "error" : idx < activeIdx ? "done" : "pending")
+          : idx <  activeIdx       ? "done"
+          : idx === activeIdx      ? "active"
+                                   : "pending";
+
+        const dotClass =
+          state === "active" ? "bg-accent-purple animate-pulse"
+        : state === "done"   ? "bg-emerald-400"
+        : state === "error"  ? "bg-accent-orange"
+                             : "bg-border-primary";
+
+        const labelClass =
+          state === "active" ? "text-text-primary"
+        : state === "done"   ? "text-text-secondary"
+        : state === "error"  ? "text-accent-orange"
+                             : "text-text-muted";
+
+        return (
+          <div key={step.key} className="flex items-center gap-2 px-2 py-1">
+            <span className={`h-2 w-2 rounded-full ${dotClass}`} />
+            <span className={`text-xs ${labelClass}`}>{step.label}</span>
+            {state === "active" && (
+              <span className="ml-auto text-[10px] text-text-muted tabular-nums">
+                {Math.round(progress * 100)}%
+              </span>
+            )}
+          </div>
+        );
+      })}
+      {message && (
+        <p className="text-[10px] text-text-muted italic px-3 pt-1">{message}</p>
+      )}
+    </div>
   );
 }
