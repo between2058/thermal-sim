@@ -7,6 +7,8 @@ from pathlib import Path
 import numpy as np
 import trimesh
 
+from .region_discovery import DiscoveredRegion
+
 logger = logging.getLogger(__name__)
 
 
@@ -184,3 +186,49 @@ def get_mesh_bounds(mesh: trimesh.Trimesh) -> dict:
         "extents": extents.tolist(),
         "centroid": centroid.tolist(),
     }
+
+
+def load_mesh_scene(path: str) -> trimesh.Scene:
+    """Load a file preserving per-prim grouping (USD/GLB) as a trimesh Scene."""
+    obj = trimesh.load(path, force="scene", process=False)
+    if isinstance(obj, trimesh.Trimesh):
+        scene = trimesh.Scene()
+        scene.add_geometry(obj, node_name="/Root/mesh", geom_name="mesh")
+        return scene
+    return obj
+
+
+def _concat_prims(scene: trimesh.Scene, prim_paths: list[str]) -> trimesh.Trimesh:
+    """Pull named nodes out of a scene and merge into a single trimesh."""
+    meshes = []
+    graph = scene.graph
+    for prim in prim_paths:
+        geom_name = None
+        if prim in graph.nodes:
+            data = graph[prim]
+            geom_name = data[1] if data else None
+        if geom_name is None:
+            leaf = prim.rstrip("/").split("/")[-1]
+            if leaf in scene.geometry:
+                geom_name = leaf
+        if geom_name and geom_name in scene.geometry:
+            meshes.append(scene.geometry[geom_name])
+    if not meshes:
+        raise ValueError(f"No geometry found for prim paths: {prim_paths}")
+    return trimesh.util.concatenate(meshes)
+
+
+def export_region_stls(
+    scene: trimesh.Scene,
+    regions: list[DiscoveredRegion],
+    out_dir: str,
+) -> dict[str, str]:
+    """Write one STL per region. Returns {region_id: stl_path}."""
+    Path(out_dir).mkdir(parents=True, exist_ok=True)
+    paths: dict[str, str] = {}
+    for region in regions:
+        merged = _concat_prims(scene, region.prim_paths)
+        out = str(Path(out_dir) / f"{region.id}.stl")
+        merged.export(out, file_type="stl")
+        paths[region.id] = out
+    return paths
