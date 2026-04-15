@@ -110,6 +110,26 @@ def generate_case_stage1(
     _write(case / "system" / "fvSolution",
            _env.get_template("fvSolution.global.j2").render())
 
+    # chtMultiRegionSimpleFoam reads constant/g at startup even with no fluids.
+    # For solid-only CHT, gravity has no effect — but the file must exist.
+    _write(case / "constant" / "g",
+           """/*--------------------------------*- C++ -*----------------------------------*/
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       uniformDimensionedVectorField;
+    location    "constant";
+    object      g;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+dimensions      [0 1 -2 0 0 0 0];
+value           (0 0 -9.81);
+
+// ************************************************************************* //
+""")
+
     (case / "case.foam").touch()
 
 
