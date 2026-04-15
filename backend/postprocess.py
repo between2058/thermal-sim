@@ -431,7 +431,12 @@ def read_cht_multi_region(case_dir: str, region_ids: list) -> list:
         if rid not in multi.keys():
             continue
         region_vol = multi[rid]
-        surf = region_vol.extract_surface()
+        # extract_surface() returns mixed tri/quad polydata for hex meshes;
+        # triangulate so all faces have exactly 3 vertices — otherwise
+        # `surf.faces.reshape(-1, 4)` reads a 5-element quad row as tris
+        # and the resulting indices point to arbitrary vertices, producing
+        # spike/fan artifacts in the glTF output.
+        surf = region_vol.extract_surface().triangulate()
         if "T" in surf.cell_data and "T" not in surf.point_data:
             surf = surf.cell_data_to_point_data()
         pv_faces = surf.faces.reshape(-1, 4)[:, 1:4]
