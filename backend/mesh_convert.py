@@ -223,11 +223,19 @@ def export_region_stls(
     regions: list[DiscoveredRegion],
     out_dir: str,
 ) -> dict[str, str]:
-    """Write one STL per region. Returns {region_id: stl_path}."""
+    """Write one STL per region. Returns {region_id: stl_path}.
+
+    Each region's concatenated mesh is repaired (fix_normals, fill_holes,
+    remove degenerate/duplicate faces, decimate if large) before export.
+    snappyHexMesh relies on watertight STLs to mark cellZones via
+    `cellZoneInside inside`; without repair, concatenated prims may leave
+    cellZones empty and downstream splitMeshRegions produces no region mesh.
+    """
     Path(out_dir).mkdir(parents=True, exist_ok=True)
     paths: dict[str, str] = {}
     for region in regions:
         merged = _concat_prims(scene, region.prim_paths)
+        merged = repair_mesh(merged)
         out = str(Path(out_dir) / f"{region.id}.stl")
         merged.export(out, file_type="stl")
         paths[region.id] = out
