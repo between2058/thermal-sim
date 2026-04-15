@@ -9,8 +9,12 @@ FoamFile
 }
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
+// chtMultiRegionSimpleFoam requires BOTH `fluid` and `solid` keys to be
+// present — the solver does a hash lookup on each unconditionally. We have
+// no fluid regions in Level 1 (pure solid CHT), so `fluid` is declared empty.
 regions
 (
+    fluid ( )
     solid ( {% for r in regions %}{{ r.id }}{% if not loop.last %} {% endif %}{% endfor %} )
 );
 
