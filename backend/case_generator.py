@@ -171,15 +171,46 @@ def generate_case_stage2(
     regions: list[RegionSpec],
     h_convection: float,
     t_ambient: float,
-) -> None:
-    """After splitMeshRegions, populate per-region 0/, constant/, system/ files."""
-    case = Path(case_dir)
-    region_ids = [r.id for r in regions]
+) -> list[RegionSpec]:
+    """After splitMeshRegions, populate per-region 0/, constant/, system/ files.
 
+    Returns the list of regions that actually produced a polyMesh — some
+    regions (typically very thin shells like paint/finish materials) may
+    fail to mesh and get silently dropped. Callers should use the returned
+    list (not the input) for downstream solving/postprocessing. Writing
+    regionProperties with dead regions would make chtMultiRegionSimpleFoam
+    abort; we re-render it with only the survivors below.
+    """
+    import logging
+    case = Path(case_dir)
+
+    # First pass: figure out which regions have real mesh.
+    surviving: list[RegionSpec] = []
+    dropped: list[str] = []
     for r in regions:
+        if (case / "constant" / r.id / "polyMesh" / "boundary").exists():
+            surviving.append(r)
+        else:
+            dropped.append(r.id)
+    if dropped:
+        logging.getLogger(__name__).warning(
+            "Dropping %d region(s) with no mesh after splitMeshRegions: %s",
+            len(dropped), ", ".join(dropped),
+        )
+    if not surviving:
+        raise FileNotFoundError(
+            "splitMeshRegions produced no region polyMeshes; all regions dropped"
+        )
+
+    # Re-render regionProperties with only the survivors so the solver
+    # doesn't try to load dead regions.
+    _write(case / "constant" / "regionProperties",
+           _env.get_template("regionProperties.j2").render(regions=surviving))
+
+    region_ids = [r.id for r in surviving]
+
+    for r in surviving:
         boundary_file = case / "constant" / r.id / "polyMesh" / "boundary"
-        if not boundary_file.exists():
-            raise FileNotFoundError(f"Expected polyMesh/boundary at {boundary_file}")
         patches = parse_boundary_file(str(boundary_file))
         r.interface_patches, r.external_patches = classify_patches(
             r.id, patches, region_ids
@@ -208,3 +239,5 @@ def generate_case_stage2(
 
         _write(case / "system" / r.id / "fvSolution",
                _env.get_template("fvSolution.region.j2").render(region=r))
+
+    return surviving

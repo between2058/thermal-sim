@@ -267,10 +267,16 @@ async def _run_meshing_and_split(
 
     job.progress = 0.45
     job.message = "Populating per-region case files..."
-    generate_case_stage2(case_dir, region_specs, h_convection, t_ambient)
+    surviving = generate_case_stage2(case_dir, region_specs, h_convection, t_ambient)
+    if len(surviving) < len(region_specs):
+        dropped = sorted(set(r.id for r in region_specs) - set(r.id for r in surviving))
+        logger.warning(
+            "Dropped %d region(s) with no mesh after split: %s",
+            len(dropped), ", ".join(dropped),
+        )
     job.progress = 0.5
 
-    job._region_specs = region_specs  # stash for postprocess
+    job._region_specs = surviving  # postprocess reads only meshed regions
 
 
 async def _run_cht_solver(job: "Job") -> None:
