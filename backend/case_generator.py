@@ -133,6 +133,39 @@ value           (0 0 -9.81);
     (case / "case.foam").touch()
 
 
+def _render_solid_pressure(region: RegionSpec) -> str:
+    """Render a dummy pressure field for a solid region (required by heSolidThermo)."""
+    lines = [
+        "/*--------------------------------*- C++ -*----------------------------------*/",
+        "FoamFile",
+        "{",
+        "    version     2.0;",
+        "    format      ascii;",
+        "    class       volScalarField;",
+        f"    location    \"0/{region.id}\";",
+        "    object      p;",
+        "}",
+        "",
+        "dimensions      [1 -1 -2 0 0 0 0];",
+        "internalField   uniform 101325;",
+        "",
+        "boundaryField",
+        "{",
+    ]
+    for iface in region.interface_patches:
+        lines += [f"    {iface}",
+                  "    {",
+                  "        type            zeroGradient;",
+                  "    }"]
+    for ext in region.external_patches:
+        lines += [f"    {ext}",
+                  "    {",
+                  "        type            zeroGradient;",
+                  "    }"]
+    lines.append("}")
+    return "\n".join(lines) + "\n"
+
+
 def generate_case_stage2(
     case_dir: str,
     regions: list[RegionSpec],
@@ -156,6 +189,12 @@ def generate_case_stage2(
                _env.get_template("T.region.j2").render(
                    region=r, h_convection=h_convection, t_ambient=t_ambient,
                ))
+
+        # Pressure field is required by heSolidThermo even in solid regions
+        # (vestigial from fluid CHT); uniform 101325 Pa with zeroGradient BCs
+        # is the standard placeholder.
+        _write(case / "0" / r.id / "p",
+               _render_solid_pressure(r))
 
         _write(case / "constant" / r.id / "thermophysicalProperties",
                _env.get_template("thermophysicalProperties.region.j2").render(region=r))
