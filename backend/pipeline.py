@@ -179,6 +179,41 @@ def _compute_bounds(job: "Job") -> Bounds:
     )
 
 
+def _compute_inside_point(stl_path: str) -> tuple[float, float, float]:
+    """Find a point that lies inside the STL volume for snappy's `insidePoint`.
+
+    Strategy: (1) try mesh centroid — good for roughly convex shapes.
+    (2) if centroid isn't inside (common for non-convex / hollow shells),
+    use `trimesh.sample.volume_mesh` which samples points INSIDE the mesh.
+    (3) as a last resort, offset a vertex slightly toward the centroid.
+
+    snappyHexMesh uses this point to flood-fill the cellZone, so it must be
+    on the solid side of the surface; otherwise the cellZone ends up empty.
+    """
+    import trimesh
+    m = trimesh.load(stl_path, force="mesh")
+    centroid = m.centroid
+    try:
+        if bool(m.contains([centroid])[0]):
+            return (float(centroid[0]), float(centroid[1]), float(centroid[2]))
+    except Exception:
+        pass  # contains() can fail on non-watertight meshes
+    try:
+        samples = trimesh.sample.volume_mesh(m, 10)
+        if len(samples) > 0:
+            p = samples[0]
+            return (float(p[0]), float(p[1]), float(p[2]))
+    except Exception:
+        pass
+    # Fallback: offset a vertex 1% of mesh extent toward the centroid.
+    v = m.vertices[0]
+    extent = float(max(m.extents)) or 1.0
+    direction = centroid - v
+    norm = float((direction ** 2).sum() ** 0.5) or 1.0
+    p = v + direction / norm * extent * 0.01
+    return (float(p[0]), float(p[1]), float(p[2]))
+
+
 def _pick_location_in_mesh(bounds: Bounds) -> tuple[float, float, float]:
     """Pick a point inside the bbox but outside any STL (corner quarter-padding)."""
     pad_x = (bounds.x_max - bounds.x_min) * 0.025
@@ -216,6 +251,7 @@ async def _run_meshing_and_split(
             material=get_material(rc["material"]),
             is_heat_source=rc["is_heat_source"],
             power_watts=float(rc["power_watts"]),
+            inside_point=_compute_inside_point(job.region_stls[rc["id"]]),
         )
         for rc in config_regions
     ]

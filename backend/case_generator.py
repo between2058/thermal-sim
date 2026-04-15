@@ -38,6 +38,10 @@ class RegionSpec:
     power_watts: float = 0.0
     external_patches: list[str] = field(default_factory=list)
     interface_patches: list[str] = field(default_factory=list)
+    # Point known to lie inside the region's STL volume. snappyHexMesh uses it
+    # to flood-fill cellZones (more robust than `cellZoneInside inside` which
+    # requires a watertight surface).
+    inside_point: tuple[float, float, float] = (0.0, 0.0, 0.0)
 
 
 def _base_cells_from_bounds(bounds: Bounds, target: int = 30) -> tuple[int, int, int]:

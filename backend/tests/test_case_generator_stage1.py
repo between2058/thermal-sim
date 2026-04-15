@@ -70,5 +70,5 @@ def test_stage1_snappy_has_cellzone_per_region(tmp_path):
     content = (tmp_path / "case" / "system" / "snappyHexMeshDict").read_text()
     assert "cellZone chip_die" in content
     assert "cellZone pcb" in content
-    assert "cellZoneInside inside" in content
+    assert "cellZoneInside insidePoint" in content
     assert "locationInMesh (0.1 0.1 0.1)" in content

@@ -41,7 +41,8 @@ castellatedMeshControls
             level (1 2);
             cellZone {{ r.id }};
             faceZone {{ r.id }};
-            cellZoneInside inside;
+            cellZoneInside insidePoint;
+            insidePoint ({{ r.inside_point[0] }} {{ r.inside_point[1] }} {{ r.inside_point[2] }});
         }
         {% endfor %}
     }
