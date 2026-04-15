@@ -189,13 +189,93 @@ def get_mesh_bounds(mesh: trimesh.Trimesh) -> dict:
 
 
 def load_mesh_scene(path: str) -> trimesh.Scene:
-    """Load a file preserving per-prim grouping (USD/GLB) as a trimesh Scene."""
+    """Load a file preserving per-prim grouping (USD/GLB) as a trimesh Scene.
+
+    USD is routed through pxr because trimesh has no native USD reader.
+    Each Mesh prim becomes a scene geometry keyed on its prim path so
+    downstream `_concat_prims` and region discovery can look it up.
+    """
+    ext = Path(path).suffix.lower()
+    if ext in {".usd", ".usda", ".usdc"}:
+        return _load_usd_scene(path)
+
     obj = trimesh.load(path, force="scene", process=False)
     if isinstance(obj, trimesh.Trimesh):
         scene = trimesh.Scene()
         scene.add_geometry(obj, node_name="/Root/mesh", geom_name="mesh")
         return scene
     return obj
+
+
+def _load_usd_scene(path: str) -> trimesh.Scene:
+    """Traverse a USD stage and build a trimesh Scene with per-prim grouping."""
+    import re as _re
+    from pxr import Usd, UsdGeom
+
+    stage = Usd.Stage.Open(path)
+    if stage is None:
+        raise ValueError(f"Could not open USD stage: {path}")
+
+    scene = trimesh.Scene()
+    time = Usd.TimeCode.Default()
+    seen_geom_names: set[str] = set()
+
+    for prim in stage.Traverse():
+        if prim.GetTypeName() != "Mesh":
+            continue
+        mesh = UsdGeom.Mesh(prim)
+        raw_points = mesh.GetPointsAttr().Get(time)
+        counts = mesh.GetFaceVertexCountsAttr().Get(time)
+        indices = mesh.GetFaceVertexIndicesAttr().Get(time)
+        if raw_points is None or counts is None or indices is None:
+            continue
+        points = np.array([(p[0], p[1], p[2]) for p in raw_points], dtype=np.float64)
+        if len(points) == 0 or len(indices) == 0:
+            continue
+
+        # Apply the prim's local-to-world transform so multiple prims sit in
+        # a common coordinate frame (skipping this leaves every prim at origin).
+        try:
+            xform = UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(time)
+            mat = np.array([[xform[r][c] for c in range(4)] for r in range(4)],
+                           dtype=np.float64)
+            # USD matrices are column-major in math but row-major in python API;
+            # transforming a point is p_world = p_local @ M (row vector form).
+            homogeneous = np.column_stack([points, np.ones(len(points))])
+            points = (homogeneous @ mat)[:, :3]
+        except Exception:
+            pass  # leave points in local frame if xform lookup fails
+
+        # Fan-triangulate polygonal faces (n-gons → n-2 triangles).
+        tris: list[list[int]] = []
+        cursor = 0
+        for n in counts:
+            base = indices[cursor]
+            for k in range(1, int(n) - 1):
+                tris.append([base, indices[cursor + k], indices[cursor + k + 1]])
+            cursor += int(n)
+        if not tris:
+            continue
+        faces = np.array(tris, dtype=np.int64)
+
+        tm = trimesh.Trimesh(vertices=points, faces=faces, process=False)
+
+        prim_path = str(prim.GetPath())
+        leaf = _re.sub(r"[^A-Za-z0-9_]+", "_",
+                       prim_path.rstrip("/").split("/")[-1]) or "mesh"
+        # Avoid collisions when two prims share a leaf name.
+        geom_name = leaf
+        suffix = 2
+        while geom_name in seen_geom_names:
+            geom_name = f"{leaf}_{suffix}"
+            suffix += 1
+        seen_geom_names.add(geom_name)
+
+        scene.add_geometry(tm, node_name=prim_path, geom_name=geom_name)
+
+    if not scene.geometry:
+        raise ValueError(f"No usable Mesh prims found in USD stage: {path}")
+    return scene
 
 
 def _concat_prims(scene: trimesh.Scene, prim_paths: list[str]) -> trimesh.Trimesh:
