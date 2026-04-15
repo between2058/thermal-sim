@@ -11,10 +11,13 @@ FoamFile
 
 solvers
 {
+    // Solid energy equation produces a symmetric matrix; use a symmetric
+    // solver/preconditioner pair (PCG + DIC). PBiCGStab + DILU is for
+    // asymmetric systems and OpenFOAM will reject DILU here.
     h
     {
-        solver           PBiCGStab;
-        preconditioner   DILU;
+        solver           PCG;
+        preconditioner   DIC;
         tolerance        1e-8;
         relTol           0.01;
     }
