@@ -136,7 +136,21 @@ def _write_combined_stl(scene, path: str) -> None:
 
 
 def _export_preview_from_scene(scene, path: str) -> None:
-    scene.export(path, file_type="glb")
+    """Flatten all geometry into one mesh before export.
+
+    USD files can have hundreds of prims; exporting the Scene preserves that
+    hierarchy and three.js's GLTFLoader hits a recursion-depth limit on
+    deeply-nested node trees. A single concatenated mesh sidesteps that.
+    """
+    import trimesh
+
+    geometries = list(scene.geometry.values())
+    if not geometries:
+        # Nothing to preview; write an empty GLB so the endpoint doesn't 404.
+        trimesh.Scene().export(path, file_type="glb")
+        return
+    combined = trimesh.util.concatenate(geometries)
+    combined.export(path, file_type="glb")
 
 
 def _mesh_pipeline_commands(case_dir: str) -> list[list[str]]:
@@ -145,7 +159,11 @@ def _mesh_pipeline_commands(case_dir: str) -> list[list[str]]:
         ["blockMesh", "-case", case_dir],
         ["surfaceFeatureExtract", "-case", case_dir],
         ["snappyHexMesh", "-overwrite", "-case", case_dir],
-        ["splitMeshRegions", "-cellZonesOnly", "-overwrite", "-case", case_dir],
+        # -cellZones (not -cellZonesOnly): splits by cellZones and lets cells
+        # that are outside every STL go into a residual background region we
+        # don't list in regionProperties, so the solver ignores it. With
+        # -cellZonesOnly, any un-zoned cell makes splitMeshRegions abort.
+        ["splitMeshRegions", "-cellZones", "-overwrite", "-case", case_dir],
     ]
 
 

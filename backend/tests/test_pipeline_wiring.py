@@ -14,7 +14,7 @@ def test_mesh_pipeline_command_sequence():
         "splitMeshRegions",
     ]
     split = next(c for c in cmds if c[0] == "splitMeshRegions")
-    assert "-cellZonesOnly" in split
+    assert "-cellZones" in split
     assert "-overwrite" in split
     snappy = next(c for c in cmds if c[0] == "snappyHexMesh")
     assert "-overwrite" in snappy
