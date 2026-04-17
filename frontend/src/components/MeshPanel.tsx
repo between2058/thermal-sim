@@ -6,6 +6,8 @@ export default function MeshPanel() {
   const regions = useThermalStore((s) => s.config.regions);
   const visibility = useThermalStore((s) => s.regionVisibility);
   const setVisibility = useThermalStore((s) => s.setRegionVisibility);
+  const opacity = useThermalStore((s) => s.regionOpacity);
+  const setOpacity = useThermalStore((s) => s.setRegionOpacity);
   const resultMeta = useThermalStore((s) => s.resultMeta);
 
   if (regions.length === 0) {
@@ -21,18 +23,32 @@ export default function MeshPanel() {
       {regions.map((r) => {
         const stats = resultMeta?.per_region[r.id];
         const visible = visibility[r.id] ?? true;
+        const op = opacity[r.id] ?? 1;
+        const isGhost = op < 1;
         return (
-          <label
+          <div
             key={r.id}
-            className="flex items-center gap-2 px-2 py-1 rounded-md
-                       hover:bg-bg-secondary/50 cursor-pointer"
+            className="flex items-center gap-1.5 px-2 py-1 rounded-md
+                       hover:bg-bg-secondary/50"
           >
             <input
               type="checkbox"
               checked={visible}
               onChange={(e) => setVisibility(r.id, e.target.checked)}
-              className="accent-accent-purple h-4 w-4"
+              className="accent-accent-purple h-4 w-4 cursor-pointer"
+              title="Show/hide"
             />
+            <button
+              type="button"
+              onClick={() => setOpacity(r.id, isGhost ? 1 : 0.15)}
+              className={`px-1 text-[10px] font-mono rounded border leading-tight
+                ${isGhost
+                  ? "bg-accent-purple/20 border-accent-purple/70 text-accent-purple"
+                  : "bg-bg-tertiary border-border-primary text-text-muted hover:text-text-primary"}`}
+              title="Toggle see-through (ghost) mode"
+            >
+              ghost
+            </button>
             <span className="text-xs text-text-primary font-mono flex-1 truncate"
                   title={r.id}>
               {r.id}
@@ -42,7 +58,7 @@ export default function MeshPanel() {
                 {stats.t_min.toFixed(1)}–{stats.t_max.toFixed(1)}°C
               </span>
             )}
-          </label>
+          </div>
         );
       })}
     </div>

@@ -301,6 +301,94 @@ def _concat_prims(scene: trimesh.Scene, prim_paths: list[str]) -> trimesh.Trimes
     return trimesh.util.concatenate(meshes)
 
 
+def export_preview_multi_region_glb(
+    scene: trimesh.Scene,
+    regions: list[DiscoveredRegion],
+    output_path: str,
+) -> None:
+    """Multi-primitive GLB with `extras.region` per primitive (no vertex colors).
+
+    Lets the frontend hide/ghost regions before the sim runs. We deliberately
+    skip COLOR_0 so the frontend can pick a neutral preview material.
+    """
+    import struct
+    import json as _json
+
+    primitives_data: list[tuple[str, np.ndarray, np.ndarray]] = []
+    for region in regions:
+        try:
+            merged = _concat_prims(scene, region.prim_paths)
+        except ValueError:
+            continue
+        verts = np.asarray(merged.vertices, dtype=np.float32)
+        faces = np.asarray(merged.faces, dtype=np.uint32)
+        if len(verts) == 0 or len(faces) == 0:
+            continue
+        primitives_data.append((region.id, verts, faces))
+
+    if not primitives_data:
+        trimesh.Scene().export(output_path, file_type="glb")
+        return
+
+    buf = bytearray()
+    buffer_views: list[dict] = []
+    accessors: list[dict] = []
+    primitives: list[dict] = []
+
+    def _bv(data: bytes, target: int) -> int:
+        offset = len(buf)
+        buf.extend(data)
+        pad = (4 - len(buf) % 4) % 4
+        buf.extend(b"\x00" * pad)
+        buffer_views.append({"buffer": 0, "byteOffset": offset,
+                             "byteLength": len(data), "target": target})
+        return len(buffer_views) - 1
+
+    for rid, verts, faces in primitives_data:
+        idx = faces.ravel()
+        bv_idx = _bv(idx.tobytes(), 34963)        # ELEMENT_ARRAY_BUFFER
+        bv_pos = _bv(verts.tobytes(), 34962)      # ARRAY_BUFFER
+        accessors.append({"bufferView": bv_idx, "componentType": 5125,
+                          "count": int(len(idx)), "type": "SCALAR",
+                          "max": [int(idx.max())], "min": [int(idx.min())]})
+        accessors.append({"bufferView": bv_pos, "componentType": 5126,
+                          "count": int(len(verts)), "type": "VEC3",
+                          "max": verts.max(axis=0).tolist(),
+                          "min": verts.min(axis=0).tolist()})
+        primitives.append({
+            "attributes": {"POSITION": len(accessors) - 1},
+            "indices": len(accessors) - 2,
+            "mode": 4,                            # TRIANGLES
+            "extras": {"region": rid},
+        })
+
+    gltf = {
+        "asset": {"version": "2.0", "generator": "phidias-thermal-sim-preview"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0}],
+        "meshes": [{"primitives": primitives}],
+        "accessors": accessors,
+        "bufferViews": buffer_views,
+        "buffers": [{"byteLength": len(buf)}],
+    }
+    json_bytes = _json.dumps(gltf, separators=(",", ":")).encode("utf-8")
+    json_pad = (4 - len(json_bytes) % 4) % 4
+    json_bytes += b" " * json_pad
+
+    glb_length = 12 + 8 + len(json_bytes) + 8 + len(buf)
+    with open(output_path, "wb") as f:
+        f.write(struct.pack("<I", 0x46546C67))     # magic 'glTF'
+        f.write(struct.pack("<I", 2))              # version
+        f.write(struct.pack("<I", glb_length))
+        f.write(struct.pack("<I", len(json_bytes)))
+        f.write(struct.pack("<I", 0x4E4F534A))     # 'JSON'
+        f.write(json_bytes)
+        f.write(struct.pack("<I", len(buf)))
+        f.write(struct.pack("<I", 0x004E4942))     # 'BIN'
+        f.write(bytes(buf))
+
+
 def export_region_stls(
     scene: trimesh.Scene,
     regions: list[DiscoveredRegion],

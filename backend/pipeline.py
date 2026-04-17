@@ -17,6 +17,7 @@ from .case_generator import (
 from .materials import get_material
 from .mesh_convert import (
     export_preview_glb,
+    export_preview_multi_region_glb,
     export_stl,
     export_region_stls,
     get_mesh_bounds,
@@ -118,9 +119,10 @@ def create_upload_job(
     _write_combined_stl(scene, combined)
     job.stl_path = combined
 
-    # Preview GLB
+    # Preview GLB — multi-primitive so frontend can hide/ghost regions
+    # before the sim runs and identify which prim is which visually.
     preview_path = str(job.job_dir / "preview.glb")
-    _export_preview_from_scene(scene, preview_path)
+    export_preview_multi_region_glb(scene, discovery.regions, preview_path)
     job.preview_glb_path = preview_path
 
     job.status = JobStatus.UPLOADING

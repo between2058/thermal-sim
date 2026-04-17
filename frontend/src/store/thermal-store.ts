@@ -54,6 +54,7 @@ interface ThermalState {
   previewUrl: string | null;
   regionSource: RegionSource | null;
   regionVisibility: Record<string, boolean>;
+  regionOpacity: Record<string, number>;
 
   // Config
   config: SimConfig;
@@ -83,6 +84,7 @@ interface ThermalState {
   setError: (err: string) => void;
   setResult: (url: string, screenshot: string, meta: ResultMeta) => void;
   setRegionVisibility: (id: string, visible: boolean) => void;
+  setRegionOpacity: (id: string, opacity: number) => void;
   reset: () => void;
 }
 
@@ -118,6 +120,7 @@ export const useThermalStore = create<ThermalState>((set) => ({
   previewUrl: null,
   regionSource: null,
   regionVisibility: {},
+  regionOpacity: {},
 
   config: { regions: [], h_convection: 10, t_ambient: 25 },
 
@@ -137,6 +140,7 @@ export const useThermalStore = create<ThermalState>((set) => ({
       fileName,
       regionSource,
       regionVisibility: Object.fromEntries(regions.map((r) => [r.id, true])),
+      regionOpacity: Object.fromEntries(regions.map((r) => [r.id, 1])),
       config: {
         ...s.config,
         regions: regions.map(initialRegionConfig),
@@ -176,9 +180,13 @@ export const useThermalStore = create<ThermalState>((set) => ({
   setRegionVisibility: (id, visible) =>
     set((s) => ({ regionVisibility: { ...s.regionVisibility, [id]: visible } })),
 
+  setRegionOpacity: (id, opacity) =>
+    set((s) => ({ regionOpacity: { ...s.regionOpacity, [id]: opacity } })),
+
   reset: () => set({
     fileName: null, jobId: null, previewUrl: null, regionSource: null,
     regionVisibility: {},
+    regionOpacity: {},
     config: { regions: [], h_convection: 10, t_ambient: 25 },
     status: "idle", progress: 0, message: "", error: null,
     resultUrl: null, screenshotUrl: null, resultMeta: null,

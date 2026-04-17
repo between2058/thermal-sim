@@ -28,4 +28,5 @@ docker run --rm \
   -p 8051:8051 \
   -v "$SCRIPT_DIR/input:/app/input" \
   -v "$SCRIPT_DIR/output:/app/output" \
+  -v "$SCRIPT_DIR/backend:/app/backend" \
   "$IMAGE_TAG"
