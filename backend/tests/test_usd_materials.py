@@ -25,3 +25,11 @@ def test_returns_none_when_no_bindings():
 def test_missing_file_raises():
     with pytest.raises(FileNotFoundError):
         read_usd_material_bindings(str(FIXTURES / "does_not_exist.usda"))
+
+
+def test_excludes_lookdev_uv_subtree():
+    """Prims under a top-level `*_UV` Xform are UV-layout helpers, not sim geometry."""
+    result = read_usd_material_bindings(str(FIXTURES / "sample_with_lookdev_uv.usda"))
+    assert result is not None
+    # Only the SM_Device mesh should be bound; the Device_UV sibling is skipped.
+    assert result == {"/World/Looks/M_Silicon": ["/World/SM_Device/chip_mesh"]}

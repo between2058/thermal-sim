@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Literal, Optional
 
 from .prim_glob import apply_mapping
-from .usd_materials import read_usd_material_bindings
+from .usd_materials import is_lookdev_prim, read_usd_material_bindings
 
 RegionSource = Literal["usd_material", "json_mapping", "fallback_single"]
 
@@ -34,7 +34,9 @@ def _all_mesh_prims(usd_path: str) -> list[str]:
 
     stage = Usd.Stage.Open(usd_path)
     return sorted(
-        str(p.GetPath()) for p in stage.Traverse() if p.GetTypeName() == "Mesh"
+        str(p.GetPath())
+        for p in stage.Traverse()
+        if p.GetTypeName() == "Mesh" and not is_lookdev_prim(str(p.GetPath()))
     )
 
 

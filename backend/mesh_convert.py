@@ -8,6 +8,7 @@ import numpy as np
 import trimesh
 
 from .region_discovery import DiscoveredRegion
+from .usd_materials import is_lookdev_prim
 
 logger = logging.getLogger(__name__)
 
@@ -222,6 +223,8 @@ def _load_usd_scene(path: str) -> trimesh.Scene:
 
     for prim in stage.Traverse():
         if prim.GetTypeName() != "Mesh":
+            continue
+        if is_lookdev_prim(str(prim.GetPath())):
             continue
         mesh = UsdGeom.Mesh(prim)
         raw_points = mesh.GetPointsAttr().Get(time)
