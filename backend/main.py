@@ -13,6 +13,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
+INPUT_DIR = Path(os.environ.get("THERMAL_INPUT_DIR", "/app/input")).resolve()
+MESH_EXTS = (".usd", ".usda", ".usdc", ".glb", ".gltf", ".stl")
+
 from .materials import MATERIALS
 from .mesh_convert import load_mesh_scene
 from .pipeline import (
@@ -48,6 +51,23 @@ class SimulateRequest(BaseModel):
     t_ambient: float
 
 
+class UploadPathRequest(BaseModel):
+    path: str
+    regions_json_path: str | None = None
+
+
+def _resolve_input(rel_path: str) -> Path:
+    """Resolve rel_path under INPUT_DIR, rejecting traversal."""
+    candidate = (INPUT_DIR / rel_path).resolve()
+    try:
+        candidate.relative_to(INPUT_DIR)
+    except ValueError:
+        raise HTTPException(400, "Path escapes INPUT_DIR")
+    if not candidate.is_file():
+        raise HTTPException(404, f"File not found: {rel_path}")
+    return candidate
+
+
 def _summarize_region(region, scene_geom_by_name) -> dict:
     """Compute prim_count, volume, bbox for UI display."""
     import trimesh
@@ -78,7 +98,7 @@ async def upload_mesh(
         raise HTTPException(400, "No filename provided")
 
     ext = Path(file.filename).suffix.lower()
-    if ext not in (".usd", ".usda", ".usdc", ".glb", ".gltf", ".stl"):
+    if ext not in MESH_EXTS:
         raise HTTPException(400, f"Unsupported format: {ext}")
 
     with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
@@ -107,6 +127,63 @@ async def upload_mesh(
         raise HTTPException(500, f"Mesh conversion failed: {e}")
     finally:
         os.unlink(tmp_path)
+
+
+@app.get("/api/inputs")
+async def list_inputs():
+    """List mesh files available under the INPUT_DIR mount."""
+    if not INPUT_DIR.exists():
+        return {"inputs": [], "input_dir": str(INPUT_DIR)}
+    files = []
+    for p in sorted(INPUT_DIR.rglob("*")):
+        if p.is_file() and p.suffix.lower() in MESH_EXTS:
+            try:
+                size = p.stat().st_size
+            except OSError:
+                continue
+            files.append({
+                "path": str(p.relative_to(INPUT_DIR)),
+                "size_bytes": size,
+            })
+    return {"inputs": files, "input_dir": str(INPUT_DIR)}
+
+
+@app.post("/api/upload-path")
+async def upload_by_path(req: UploadPathRequest):
+    """Register a file already present on the INPUT_DIR mount (no body upload).
+
+    Skips the multipart body and the work-dir copy so nested USD references
+    (SubUSDs/, materials/, textures/) keep resolving from the original path.
+    """
+    src = _resolve_input(req.path)
+    if src.suffix.lower() not in MESH_EXTS:
+        raise HTTPException(400, f"Unsupported format: {src.suffix}")
+
+    json_mapping = None
+    if req.regions_json_path:
+        mapping_file = _resolve_input(req.regions_json_path)
+        json_mapping = _json.loads(mapping_file.read_text(encoding="utf-8"))
+
+    try:
+        job = create_upload_job(
+            str(src), src.name, json_mapping=json_mapping, copy_input=False,
+        )
+        scene = load_mesh_scene(str(src))
+        return {
+            "job_id": job.id,
+            "message": job.message,
+            "preview_url": f"/api/preview/{job.id}",
+            "regions": [
+                _summarize_region(r, scene.geometry)
+                for r in job.region_discovery.regions
+            ],
+            "region_source": job.region_discovery.region_source,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception("upload-path failed")
+        raise HTTPException(500, f"Mesh conversion failed: {e}")
 
 
 @app.get("/api/preview/{job_id}")

@@ -30,6 +30,38 @@ export async function uploadMesh(
   return res.json();
 }
 
+export interface ServerInput {
+  path: string;
+  size_bytes: number;
+}
+
+export interface ListInputsResponse {
+  inputs: ServerInput[];
+  input_dir: string;
+}
+
+export async function listInputs(): Promise<ListInputsResponse> {
+  const res = await fetch("/api/inputs");
+  if (!res.ok) throw new Error("Failed to list inputs");
+  return res.json();
+}
+
+export async function uploadByPath(
+  path: string,
+  regionsJsonPath?: string | null,
+): Promise<UploadResponse> {
+  const res = await fetch("/api/upload-path", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path, regions_json_path: regionsJsonPath ?? null }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: res.statusText }));
+    throw new Error(err.detail || "Upload-by-path failed");
+  }
+  return res.json();
+}
+
 export async function startSimulation(config: SimConfig): Promise<{ job_id: string }> {
   const res = await fetch("/api/simulate", {
     method: "POST",

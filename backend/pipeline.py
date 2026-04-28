@@ -81,8 +81,14 @@ def create_upload_job(
     file_path: str,
     original_filename: str,
     json_mapping: Optional[dict] = None,
+    copy_input: bool = True,
 ) -> Job:
-    """Create job, discover regions, export per-region STLs."""
+    """Create job, discover regions, export per-region STLs.
+
+    copy_input=False keeps the source in place — required for nested USD
+    assets whose SubLayers / material refs resolve relative to the original
+    directory.
+    """
     global current_job
 
     if current_job and current_job.job_dir.exists():
@@ -91,8 +97,11 @@ def create_upload_job(
     job = Job()
     job.job_dir.mkdir(parents=True, exist_ok=True)
 
-    input_path = job.job_dir / original_filename
-    shutil.copy2(file_path, input_path)
+    if copy_input:
+        input_path = job.job_dir / original_filename
+        shutil.copy2(file_path, input_path)
+    else:
+        input_path = Path(file_path)
 
     # Load mesh scene preserving grouping
     scene = load_mesh_scene(str(input_path))

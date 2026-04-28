@@ -1,11 +1,19 @@
 "use client";
 
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useThermalStore } from "@/store/thermal-store";
 import {
-  uploadMesh, startSimulation, pollStatus, getResultUrl, getScreenshotUrl,
+  uploadMesh, uploadByPath, listInputs, startSimulation, pollStatus,
+  getResultUrl, getScreenshotUrl, type ServerInput,
 } from "@/lib/api";
 import RegionTable from "./RegionTable";
+
+function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
+}
 
 export default function ConfigPanel() {
   const fileRef = useRef<HTMLInputElement>(null);
@@ -44,6 +52,38 @@ export default function ConfigPanel() {
     [setUploadResult, setStatus, setError],
   );
 
+  const [serverFiles, setServerFiles] = useState<ServerInput[] | null>(null);
+  const [serverFilesError, setServerFilesError] = useState<string | null>(null);
+
+  const refreshServerFiles = useCallback(async () => {
+    try {
+      const data = await listInputs();
+      setServerFiles(data.inputs);
+      setServerFilesError(null);
+    } catch (e) {
+      setServerFilesError(e instanceof Error ? e.message : "Failed to list");
+      setServerFiles([]);
+    }
+  }, []);
+
+  useEffect(() => { refreshServerFiles(); }, [refreshServerFiles]);
+
+  const handleServerPick = useCallback(
+    async (path: string) => {
+      if (!path) return;
+      try {
+        setStatus("uploading", 0, `Loading ${path}...`);
+        const res = await uploadByPath(path);
+        setUploadResult(
+          res.job_id, res.preview_url, path, res.regions, res.region_source,
+        );
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Load failed");
+      }
+    },
+    [setUploadResult, setStatus, setError],
+  );
+
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
     const file = e.dataTransfer.files[0];
@@ -73,37 +113,73 @@ export default function ConfigPanel() {
   return (
     <div className="space-y-4">
       <Section title="UPLOAD">
-        <div
-          className="border-2 border-dashed border-accent-purple/40 rounded-lg p-4
-                     text-center cursor-pointer hover:border-accent-purple/70
-                     transition-colors"
-          onClick={() => fileRef.current?.click()}
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={handleDrop}
-        >
-          <input ref={fileRef} type="file"
-                 accept=".usd,.usda,.usdc,.glb,.gltf,.stl"
-                 className="hidden"
-                 onChange={(e) => {
-                   const f = e.target.files?.[0];
-                   if (f) handleUpload(f);
-                 }} />
-          {fileName ? (
-            <>
-              <p className="text-text-primary text-sm truncate">{fileName}</p>
-              {regionSource && (
-                <p className="text-text-muted text-xs mt-1">
-                  regions via <span className="text-accent-purple">
-                    {regionSource}
-                  </span>
-                </p>
-              )}
-            </>
-          ) : (
-            <p className="text-text-muted text-sm">
-              Drop USD/GLB/STL here or click to browse
-            </p>
+        <div className="space-y-2">
+          <div className="flex items-center gap-2">
+            <select
+              className="flex-1 bg-bg-secondary border border-border-primary
+                         rounded-lg px-2 py-1.5 text-xs text-text-primary outline-none
+                         focus:border-accent-purple"
+              value=""
+              onChange={(e) => handleServerPick(e.target.value)}
+            >
+              <option value="">
+                {serverFiles === null
+                  ? "Loading server files..."
+                  : serverFiles.length === 0
+                    ? "No files in input/ — drop one in or upload below"
+                    : "Select from server input/..."}
+              </option>
+              {serverFiles?.map((f) => (
+                <option key={f.path} value={f.path}>
+                  {f.path} ({formatBytes(f.size_bytes)})
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={refreshServerFiles}
+              className="text-xs text-text-muted hover:text-text-primary px-2 py-1
+                         border border-border-primary rounded-lg"
+              title="Re-scan input/"
+            >
+              ↻
+            </button>
+          </div>
+          {serverFilesError && (
+            <p className="text-[10px] text-accent-orange">{serverFilesError}</p>
           )}
+          <div
+            className="border-2 border-dashed border-accent-purple/40 rounded-lg p-4
+                       text-center cursor-pointer hover:border-accent-purple/70
+                       transition-colors"
+            onClick={() => fileRef.current?.click()}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={handleDrop}
+          >
+            <input ref={fileRef} type="file"
+                   accept=".usd,.usda,.usdc,.glb,.gltf,.stl"
+                   className="hidden"
+                   onChange={(e) => {
+                     const f = e.target.files?.[0];
+                     if (f) handleUpload(f);
+                   }} />
+            {fileName ? (
+              <>
+                <p className="text-text-primary text-sm truncate">{fileName}</p>
+                {regionSource && (
+                  <p className="text-text-muted text-xs mt-1">
+                    regions via <span className="text-accent-purple">
+                      {regionSource}
+                    </span>
+                  </p>
+                )}
+              </>
+            ) : (
+              <p className="text-text-muted text-sm">
+                Drop USD/GLB/STL here or click to browse (≤200 MB)
+              </p>
+            )}
+          </div>
         </div>
       </Section>
 
