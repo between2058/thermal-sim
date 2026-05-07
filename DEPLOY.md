@@ -31,9 +31,11 @@ git checkout rtx-pro-6000
 cp .env.example .env
 $EDITOR .env
 
-# Create the host directories you set in .env
-mkdir -p "$(grep ^INPUT_DIR= .env | cut -d= -f2)"
-mkdir -p "$(grep ^OUTPUT_DIR= .env | cut -d= -f2)"
+# Create the host directories you set in .env.
+# Note: values in .env must NOT be quoted — Docker Compose treats the quotes
+# as literal characters and these grep|cut helpers do the same.
+mkdir -p "$(grep ^INPUT_DIR= .env | cut -d= -f2-)"
+mkdir -p "$(grep ^OUTPUT_DIR= .env | cut -d= -f2-)"
 ```
 
 `.env` keys (see `.env.example` for defaults):
@@ -78,8 +80,11 @@ curl http://localhost:${LISTEN_PORT:-8051}/api/health
 Open the UI:
 
 ```
-http://<host>:8051
+http://<host>:${LISTEN_PORT:-8051}
 ```
+
+(Replace `<host>` with the host's IP/hostname and `${LISTEN_PORT:-8051}` with the value
+you set in `.env`.)
 
 ## 6. Logs
 
@@ -105,7 +110,9 @@ NVIDIA Container Toolkit not installed/configured. Re-run the toolkit smoke test
 in section 1.
 
 **Older Docker that doesn't understand `deploy.resources.reservations.devices`**
-Replace the `deploy:` block in `docker-compose.yml` with:
+In `docker-compose.yml`, **delete the entire `deploy:` block** (the 6 lines from
+`    deploy:` through `              capabilities: [gpu]`) and **replace** it with
+a single service-level key (4-space indent, same level as `restart:`):
 
 ```yaml
     runtime: nvidia
