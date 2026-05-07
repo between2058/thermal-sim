@@ -41,3 +41,7 @@ sample/*.stl
 # OpenFOAM case artifacts (if any leak in)
 case.foam
 processor*/
+
+
+# Environment file (host-local paths, never commit)
+.env
