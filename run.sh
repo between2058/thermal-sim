@@ -1,6 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# ----------------------------------------------------------------------
+# Local development entrypoint (Mac/dev).
+#
+# For production deployment on the RTX Pro 6000 host (or any Linux/x86_64
+# host with NVIDIA GPU), use docker compose instead:
+#
+#     cp .env.example .env  &&  edit .env
+#     docker compose up -d --build
+#
+# See DEPLOY.md for details.
+# ----------------------------------------------------------------------
+
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 HOST_ARCH="$(uname -m)"
