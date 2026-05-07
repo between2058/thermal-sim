@@ -1,0 +1,31 @@
+# Thermal Sim — production / RTX-host deployment.
+# For local Mac development use ./run.sh instead.
+#
+# Quick start (on RTX Pro 6000 host):
+#   cp .env.example .env  &&  edit .env
+#   docker compose up -d --build
+#
+# See DEPLOY.md for the full guide.
+
+services:
+  thermal-sim:
+    image: ${IMAGE_TAG:-thermal-sim:x86_64-native}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: thermal-sim
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "${LISTEN_HOST:-0.0.0.0}:${LISTEN_PORT:-8051}:8051"
+    volumes:
+      - ${INPUT_DIR:?INPUT_DIR is required (set in .env)}:/app/input
+      - ${OUTPUT_DIR:?OUTPUT_DIR is required (set in .env)}:/app/output
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
